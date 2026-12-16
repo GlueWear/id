@@ -5,7 +5,8 @@
 ::  when its owner opens it: it watches /card/~itself/<mode>/<photo it
 ::  has>, is sent what it may see, and is kicked.  That is an answer, not a
 ::  subscription; it is shown and not kept.  The other ship keeps only its
-::  list of the ships it has looked up and its own pending requests.
+::  list of the ships it has looked up and its own pending requests.  A
+::  ship that is offline is asked once, not again on every look (+fetch).
 ::
 ::  Private lines are exchanged, never just taken: a ship offers to
 ::  exchange (%offer), and if you accept (%accept) each sees the other's
@@ -126,6 +127,7 @@
 ++  max-offers  500
 ++  max-book  2.000
 ++  pass-life  ~m2
+++  fetch-wait  ~d1
 ::
 ++  claim
   ^-  card
@@ -376,12 +378,21 @@
   ?.(was ~ ~[(send who [%end ~])])
 ::
 ::  fetching: one answer, on a wire of its own.  A fetch of the same kind
-::  still waiting (a ship that is offline) is dropped first.
+::  that ship hasn't answered (it is offline) stands, and we don't ask
+::  again: its answer comes when the ship is back.  Asking again would
+::  only queue one more request there, behind it, which the ship would
+::  answer in turn when it was back; a page left open on an offline ID
+::  asked twice a minute.  After fetch-wait it is replaced, in case it
+::  was lost.  A fetch that ship has taken (still answering) is dropped
+::  first, as before.
 ::
 ++  fetch
   |=  [=bowl:gall who=@p =mode have=@uv]
   ^-  (list card)
   ?:  =(who our.bowl)  ~
+  ?:  %^  unanswered  bowl  who
+      |=(w=wire &(?=([?(%get %old) @ @ @ ~] w) =(mode i.t.t.w)))
+    ~
   %+  snoc  (drop-fetches bowl who `mode)
   :*  %pass  ~[%get (scot %p who) mode (scot %da now.bowl)]
       %agent  [who %id]
@@ -409,6 +420,21 @@
   ?.  ?=([?(%get %old) @ @ @ ~] w)  ~
   ?:  &(?=(^ which) !=(u.which i.t.t.w))  ~
   `[%pass w %agent [who %id] %leave ~]
+::
+::  whether .who hasn't answered a watch of ours on a wire .ok picks (no
+::  watch-ack: the ship is offline) sent less than fetch-wait ago.  The
+::  time it was sent ends its wire.  If that ship breaches, %gall kicks
+::  the watch, so it doesn't stand for good.
+::
+++  unanswered
+  |=  [=bowl:gall who=@p ok=$-(wire ?)]
+  ^-  ?
+  %+  lien  ~(tap by wex.bowl)
+  |=  [[w=wire s=@p d=term] acked=? *]
+  ?.  &(=(s who) =(d %id) !acked (ok w))  |
+  =/  sent=(unit @da)  (slaw %da (rear w))
+  ?~  sent  |
+  (lth now.bowl (add u.sent fetch-wait))
 ::
 ::  a fetch of extra pictures still waiting
 ::
@@ -866,6 +892,9 @@
         %more
       ?:  =(who.act our.bowl)  `this
       ?>  (lte (lent have.act) 8)
+      ::  one that ship hasn't answered stands (see +fetch)
+      ?:  (unanswered bowl who.act |=(w=wire ?=([%more @ @ ~] w)))
+        `this
       :_  this
       %+  snoc  (drop-more bowl who.act)
       :*  %pass  ~[%more (scot %p who.act) (scot %da now.bowl)]
